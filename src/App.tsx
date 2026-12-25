@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { MotionConfig } from 'motion/react'
 import { CursorProvider } from './components/CustomCursor'
@@ -6,7 +6,9 @@ import { FloatingMenu } from './components/FloatingMenu'
 import { GrainOverlay } from './components/GrainOverlay'
 import { HeroSection } from './components/HeroSection'
 import { PageLoader } from './components/PageLoader'
+import { RouteTransition } from './components/RouteTransition'
 import { ShowcaseIndexSection } from './components/ShowcaseIndexSection'
+import { SiteFooter } from './components/SiteFooter'
 import { AboutPage } from './pages/AboutPage'
 import { ArchivesPage } from './pages/ArchivesPage'
 
@@ -18,13 +20,21 @@ function HomePage({
   onReplayIntro: () => void
 }) {
   const location = useLocation()
+  const isFirstHashRef = useRef(true)
 
   useEffect(() => {
-    if (!location.hash) return
+    if (!location.hash) {
+      if (isFirstHashRef.current) {
+        isFirstHashRef.current = false
+      }
+      return
+    }
     const targetId = location.hash.slice(1)
+    const behavior: ScrollBehavior = isFirstHashRef.current ? 'instant' : 'smooth'
+    isFirstHashRef.current = false
     const timer = window.setTimeout(() => {
-      document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth' })
-    }, 80)
+      document.getElementById(targetId)?.scrollIntoView({ behavior })
+    }, 40)
     return () => window.clearTimeout(timer)
   }, [location.hash])
 
@@ -35,9 +45,11 @@ function HomePage({
       <main className="relative">
         <HeroSection revealReady={heroReady} onReplayIntro={onReplayIntro} />
 
-        {/* Paul Rousteau-inspired Category Showcase (second page down from Hero) */}
+        {/* Dulcedo-inspired Category Showcase (second page down from Hero) */}
         <ShowcaseIndexSection photographerName="Jayathra" />
       </main>
+
+      <SiteFooter brandName="Jayathra" />
     </>
   )
 }
@@ -81,14 +93,18 @@ export function App() {
             onRevealStart={() => setHeroReady(true)}
           />
           <GrainOverlay />
-          <Routes>
-            <Route
-              path="/"
-              element={<HomePage heroReady={heroReady} onReplayIntro={handleReplay} />}
-            />
-            <Route path="/about" element={<AboutRoute />} />
-            <Route path="/archives" element={<ArchivesRoute />} />
-          </Routes>
+          <RouteTransition>
+            {(displayLocation) => (
+              <Routes location={displayLocation}>
+                <Route
+                  path="/"
+                  element={<HomePage heroReady={heroReady} onReplayIntro={handleReplay} />}
+                />
+                <Route path="/about" element={<AboutRoute />} />
+                <Route path="/archives" element={<ArchivesRoute />} />
+              </Routes>
+            )}
+          </RouteTransition>
         </BrowserRouter>
       </CursorProvider>
     </MotionConfig>

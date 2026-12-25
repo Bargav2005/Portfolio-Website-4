@@ -5,22 +5,21 @@ export interface CategoryPhoto {
   colors: [string, string, string, string, string, string]
 }
 
+export interface CategorySublink {
+  label: string
+  hint: string
+  href: string
+}
+
 export interface PortfolioCategory {
   id: string
   title: string
   href: string
   count?: number
+  description?: string
+  sublinks?: CategorySublink[]
   photos: CategoryPhoto[]
 }
-
-export const DEFAULT_PALETTE: [string, string, string, string, string, string] = [
-  '#f2f2f2',
-  '#d9d9d9',
-  '#bfbfbf',
-  '#a6a6a6',
-  '#808080',
-  '#646464',
-]
 
 export const PORTFOLIO_CATEGORIES: PortfolioCategory[] = [
   {
@@ -28,6 +27,13 @@ export const PORTFOLIO_CATEGORIES: PortfolioCategory[] = [
     title: 'Art',
     href: '/archives?rel=1',
     count: 9,
+    description:
+      'Jayathra® crafts fine-art studies shaped by monsoon light, quiet architecture, and tactile analog pigment.',
+    sublinks: [
+      { label: 'Gallery Light II', hint: 'Open frame', href: '/archives?rel=1' },
+      { label: 'Flora Pigment Study', hint: 'Open frame', href: '/archives?rel=2' },
+      { label: 'Monsoon Coast', hint: 'Open frame', href: '/archives?rel=3' },
+    ],
     photos: [
       {
         id: 'art-1',
@@ -152,11 +158,5 @@ export const PORTFOLIO_CATEGORIES: PortfolioCategory[] = [
         colors: ['#e6d5c3', '#bf926b', '#875534', '#4d2c19', '#21150e', '#998b7f'],
       },
     ],
-  },
-  {
-    id: 'about',
-    title: 'About',
-    href: '/about',
-    photos: [],
   },
 ]

@@ -87,7 +87,10 @@ export function FloatingMenu({
     if (forceShow) return
     const checkScroll = () => {
       const heroEl = document.getElementById(heroId)
-      const threshold = heroEl ? heroEl.offsetHeight * 0.72 : window.innerHeight * 0.72
+      const heroViewport = heroEl
+        ? Math.min(heroEl.offsetHeight, window.innerHeight)
+        : window.innerHeight
+      const threshold = heroViewport * 0.65
       setIsPastHero(window.scrollY >= threshold)
     }
 

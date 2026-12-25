@@ -1,13 +1,15 @@
-import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   motion,
+  useMotionValueEvent,
   useReducedMotion,
   useScroll,
+  useSpring,
   useTransform,
   type MotionValue,
 } from 'motion/react'
-import { HERO_CONTENT, type HeroContent, type HeroPhoto } from '../data/heroData'
+import { HERO_CONTENT, type HeroContent, type HeroPanelPhoto } from '../data/heroData'
 import { useCursor } from './cursorContext'
 
 interface HeroSectionProps {
@@ -16,275 +18,166 @@ interface HeroSectionProps {
   onReplayIntro?: () => void
 }
 
-const CLIP_REVEAL_EASE: [number, number, number, number] = [0.215, 0.61, 0.355, 1]
-const EXPO_OUT_EASE: [number, number, number, number] = [0.16, 1, 0.3, 1]
+// Phase breakpoints across normalized scrollYProgress (0..1):
+// 0.00 = initial collage | 0.14 = drift | 0.34 = zoom | 0.50 = unfold | 1.00 = horizontal pan
+const PHASE_TIMES: [number, number, number, number, number] = [0, 0.14, 0.34, 0.5, 1]
+const PANEL_ENTER_EASE: [number, number, number, number] = [0.44, 0, 0.56, 1]
+const UI_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1]
+const TICK_THRESHOLDS = [0, 0.14, 0.34, 0.5, 0.72, 0.92]
 
-interface CardMotionSpec {
-  wrapperClass: string
-  cardClass: string
-  shadowStyle: CSSProperties
-  flyIn: {
-    startY: string
-    startRotateZ: number
-    settleRotateZ: number
-    delay: number
-    bounce: number
-    duration: number
-  }
-  float: {
-    y: number
-    rotate: number
-    duration: number
-    delay: number
-  }
-  scroll: {
-    yEnd: string
-    xEnd?: string
-    rotateXEnd: number
-    rotateYEnd?: number
-    rotateEnd: number
-    scaleEnd: number
-  }
-}
-
-const CARD_SPECS: Record<HeroPhoto['role'], CardMotionSpec> = {
-  center: {
-    wrapperClass: '',
-    cardClass:
-      'drop-shadow-soft h-[39vw] w-[58vw] overflow-hidden rounded-[1vw] bg-[#ffd83d] sm:h-[25vw] sm:w-[38vw] sm:rounded-[0.5vw]',
-    shadowStyle: {
-      '--ds-y': '4vw',
-      '--ds-blur': '3vw',
-      '--ds-opacity': '0.2',
-    } as CSSProperties,
-    flyIn: {
-      startY: '75vh',
-      startRotateZ: 4,
-      settleRotateZ: 0,
-      delay: 0.52,
-      bounce: 0.28,
-      duration: 1.65,
-    },
-    float: { y: 14, rotate: 1.6, duration: 4.4, delay: 1.1 },
-    scroll: { yEnd: '-18vw', rotateXEnd: -45, rotateEnd: 1.5, scaleEnd: 1.04 },
-  },
-  left: {
-    wrapperClass:
-      'absolute top-1/2 -left-[18%] h-[14vw] w-[22vw] -translate-x-1/3 -translate-y-1/2 [transform-style:preserve-3d] sm:-left-1/3 sm:h-[9vw] sm:w-[14vw]',
-    cardClass:
-      'drop-shadow-soft h-full w-full overflow-hidden rounded-[0.5vw] bg-neutral-200 sm:rounded-[0.2vw]',
-    shadowStyle: {
-      '--ds-y': '2vw',
-      '--ds-blur': '1.75vw',
-      '--ds-opacity': '0.2',
-    } as CSSProperties,
-    flyIn: {
-      startY: '78vh',
-      startRotateZ: -16,
-      settleRotateZ: -8,
-      delay: 0.58,
-      bounce: 0.3,
-      duration: 1.7,
-    },
-    float: { y: 20, rotate: -1.4, duration: 5.8, delay: 1.3 },
-    scroll: {
-      yEnd: '-28vw',
-      xEnd: '-8vw',
-      rotateXEnd: -45,
-      rotateYEnd: 95,
-      rotateEnd: -2,
-      scaleEnd: 0.92,
-    },
-  },
-  right: {
-    wrapperClass:
-      'absolute top-4/5 right-[-14%] h-[15vw] w-[23vw] translate-x-[25%] -translate-y-4/5 [transform-style:preserve-3d] sm:right-[-25%] sm:h-[10vw] sm:w-[15vw]',
-    cardClass:
-      'drop-shadow-soft h-full w-full overflow-hidden rounded-[0.5vw] bg-neutral-200 sm:rounded-[0.2vw]',
-    shadowStyle: {
-      '--ds-y': '2vw',
-      '--ds-blur': '1.75vw',
-      '--ds-opacity': '0.2',
-    } as CSSProperties,
-    flyIn: {
-      startY: '75vh',
-      startRotateZ: 16,
-      settleRotateZ: 7,
-      delay: 0.64,
-      bounce: 0.3,
-      duration: 1.7,
-    },
-    float: { y: 16, rotate: 1.2, duration: 5.1, delay: 1.5 },
-    scroll: {
-      yEnd: '-22vw',
-      xEnd: '10vw',
-      rotateXEnd: -35,
-      rotateYEnd: -65,
-      rotateEnd: 2,
-      scaleEnd: 0.94,
-    },
-  },
-}
-
-function ClipReveal({
-  children,
-  delay = 0,
-  ready,
-  className = '',
+function ScrollTickBar({
+  index,
+  progress,
 }: {
-  children: ReactNode
-  delay?: number
-  ready: boolean
-  className?: string
+  index: number
+  progress: MotionValue<number>
 }) {
-  const shouldReduceMotion = useReducedMotion()
+  const start = TICK_THRESHOLDS[index] ?? 0
+  const end = TICK_THRESHOLDS[index + 1] ?? 1
+  const mid = (start + end) / 2
+
+  const width = useTransform(progress, [Math.max(0, start - 0.04), start, end], [8, 16, 10])
+  const opacity = useTransform(
+    progress,
+    [Math.max(0, start - 0.06), start, mid, Math.min(1, end + 0.08)],
+    [0.28, 0.95, 0.95, 0.42],
+  )
 
   return (
-    <div
-      className={className}
-      style={{
-        overflow: 'clip',
-        margin: '-0.05em -0.08em',
-        padding: '0.05em 0.08em',
-      }}
-    >
-      <motion.div
-        initial={shouldReduceMotion ? { opacity: 0 } : { y: '110%' }}
-        animate={
-          ready
-            ? shouldReduceMotion
-              ? { opacity: 1 }
-              : { y: '0%' }
-            : shouldReduceMotion
-              ? { opacity: 0 }
-              : { y: '110%' }
-        }
-        transition={{
-          duration: shouldReduceMotion ? 0.25 : 0.85,
-          delay: shouldReduceMotion ? 0 : delay,
-          ease: CLIP_REVEAL_EASE,
-        }}
-      >
-        {children}
-      </motion.div>
-    </div>
+    <motion.span
+      aria-hidden="true"
+      style={{ width, opacity }}
+      className="block h-[1.5px] rounded-full bg-[#f4efe6]"
+    />
   )
 }
 
-function FloatingPhotoCard({
+function PanelItem({
   photo,
-  scrollYProgress,
+  index,
+  panelW,
+  viewport,
+  isMobile,
+  progress,
   revealReady,
+  isPanPhase,
+  onSelectPhoto,
+  onHoverPhoto,
+  onLeavePhoto,
 }: {
-  photo: HeroPhoto
-  scrollYProgress: MotionValue<number>
+  photo: HeroPanelPhoto
+  index: number
+  panelW: number
+  viewport: { width: number; height: number }
+  isMobile: boolean
+  progress: MotionValue<number>
   revealReady: boolean
+  isPanPhase: boolean
+  onSelectPhoto: (archiveIndex: number) => void
+  onHoverPhoto: () => void
+  onLeavePhoto: () => void
 }) {
-  const shouldReduceMotion = useReducedMotion()
-  const spec = CARD_SPECS[photo.role]
+  const isCenter = photo.role === 'center'
+  const placement = photo.placement
 
-  const scrollY = useTransform(scrollYProgress, [0, 1], ['0vw', spec.scroll.yEnd])
-  const scrollX = useTransform(
-    scrollYProgress,
-    [0, 1],
-    ['0vw', spec.scroll.xEnd ?? '0vw'],
-  )
-  const scrollRotateX = useTransform(scrollYProgress, [0, 1], [0, spec.scroll.rotateXEnd])
-  const scrollRotateY = useTransform(
-    scrollYProgress,
-    [0, 1],
-    [0, spec.scroll.rotateYEnd ?? 0],
-  )
-  const scrollRotate = useTransform(scrollYProgress, [0, 1], [0, spec.scroll.rotateEnd])
-  const scrollScale = useTransform(scrollYProgress, [0, 1], [1, spec.scroll.scaleEnd])
-
-  const cardNode = (
-    <motion.div
-      className="h-full w-full"
-      style={
-        shouldReduceMotion
-          ? undefined
-          : {
-              y: scrollY,
-              x: spec.scroll.xEnd ? scrollX : undefined,
-              rotateX: scrollRotateX,
-              rotateY: spec.scroll.rotateYEnd ? scrollRotateY : undefined,
-              rotate: scrollRotate,
-              scale: scrollScale,
-              transformPerspective: 1400,
-              transformStyle: 'preserve-3d',
-            }
+  const keyframes = useMemo(() => {
+    if (isCenter || !placement) {
+      return {
+        x: [0, 0, 0, 0, 0],
+        y: [0, 0, 0, 0, 0],
+        scale: isMobile ? [0.62, 0.62, 0.86, 1, 1] : [0.42, 0.42, 0.72, 1, 1],
+        rotate: [0, 0, 0, 0, 0],
       }
+    }
+
+    const xScale = isMobile ? 0.68 : 1
+    const yScale = isMobile ? 0.82 : 1
+    const naturalOffset = index * panelW
+
+    const x0 = (placement.dxVw * xScale * viewport.width) / 100 - naturalOffset
+    const xDrift = (placement.driftDxVw * xScale * viewport.width) / 100 - naturalOffset
+    const xZoom = (placement.zoomDxVw * xScale * viewport.width) / 100 - naturalOffset
+
+    const y0 = (placement.dyVh * yScale * viewport.height) / 100
+    const yDrift = (placement.driftDyVh * yScale * viewport.height) / 100
+    const yZoom = (placement.zoomDyVh * yScale * viewport.height) / 100
+
+    const s0 = isMobile ? placement.scale * 1.45 : placement.scale
+    const sZoom = isMobile ? placement.zoomScale * 1.35 : placement.zoomScale
+
+    return {
+      x: [x0, xDrift, xZoom, 0, 0],
+      y: [y0, yDrift, yZoom, 0, 0],
+      scale: [s0, s0, sZoom, 1, 1],
+      rotate: [placement.rotate, placement.rotate, placement.rotate, 0, 0],
+    }
+  }, [index, isCenter, isMobile, panelW, placement, viewport.height, viewport.width])
+
+  const x = useTransform(progress, PHASE_TIMES, keyframes.x)
+  const y = useTransform(progress, PHASE_TIMES, keyframes.y)
+  const scale = useTransform(progress, PHASE_TIMES, keyframes.scale)
+  const rotate = useTransform(progress, PHASE_TIMES, keyframes.rotate)
+
+  return (
+    <motion.div
+      style={{
+        width: `${panelW}px`,
+        x,
+        y,
+        scale,
+        rotate,
+        zIndex: isCenter ? 2 : 1,
+      }}
+      className="relative h-full flex-none select-none overflow-hidden will-change-transform"
     >
       <motion.div
-        className="h-full w-full"
-        style={{ transformPerspective: 1400, transformStyle: 'preserve-3d' }}
+        className={`relative h-full w-full ${isPanPhase ? 'pointer-events-auto cursor-pointer' : 'pointer-events-none'}`}
+        onClick={() => {
+          if (isPanPhase) onSelectPhoto(photo.archiveIndex)
+        }}
+        onMouseEnter={() => {
+          if (isPanPhase) onHoverPhoto()
+        }}
+        onMouseLeave={() => {
+          if (isPanPhase) onLeavePhoto()
+        }}
+        style={{ transformPerspective: 1200 }}
         initial={
-          shouldReduceMotion
-            ? { opacity: 0, rotate: spec.flyIn.settleRotateZ }
-            : {
-                y: spec.flyIn.startY,
-                rotateX: 62,
-                rotateZ: spec.flyIn.startRotateZ,
-                scale: 0.93,
-              }
+          isCenter
+            ? { opacity: 0, scale: 0.96 }
+            : { opacity: 0, rotateX: 38, scale: 0.96, y: 28 }
         }
         animate={
           revealReady
-            ? shouldReduceMotion
-              ? { opacity: 1, rotate: spec.flyIn.settleRotateZ }
-              : { y: 0, rotateX: 0, rotateZ: spec.flyIn.settleRotateZ, scale: 1 }
-            : shouldReduceMotion
-              ? { opacity: 0, rotate: spec.flyIn.settleRotateZ }
-              : {
-                  y: spec.flyIn.startY,
-                  rotateX: 62,
-                  rotateZ: spec.flyIn.startRotateZ,
-                  scale: 0.93,
-                }
+            ? { opacity: 1, rotateX: 0, scale: 1, y: 0 }
+            : isCenter
+              ? { opacity: 0, scale: 0.96 }
+              : { opacity: 0, rotateX: 38, scale: 0.96, y: 28 }
         }
         transition={
-          shouldReduceMotion
-            ? { duration: 0.35 }
+          isCenter
+            ? { duration: 0.85, delay: 0.08, ease: UI_EASE }
             : {
-                type: 'spring',
-                bounce: spec.flyIn.bounce,
-                duration: spec.flyIn.duration,
-                delay: spec.flyIn.delay,
+                duration: 0.55,
+                delay: 0.12 + (placement?.enterDelay ?? 0.05),
+                ease: PANEL_ENTER_EASE,
               }
         }
       >
-        <motion.div
-          className="h-full w-full"
-          animate={
-            revealReady && !shouldReduceMotion
-              ? { y: [0, spec.float.y, 0], rotate: [0, spec.float.rotate, 0] }
-              : undefined
-          }
-          transition={{
-            duration: spec.float.duration,
-            repeat: Infinity,
-            ease: 'easeInOut',
-            delay: spec.float.delay,
-          }}
-        >
-          <div className={spec.cardClass} style={spec.shadowStyle}>
-            <img
-              src={photo.src}
-              alt={photo.alt}
-              loading="eager"
-              className="h-full w-full object-cover"
-            />
-          </div>
-        </motion.div>
+        <img
+          src={photo.src}
+          alt={photo.alt}
+          loading={index < 4 ? 'eager' : 'lazy'}
+          decoding="async"
+          draggable={false}
+          className="block h-full w-full object-cover object-center brightness-[0.88]"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(10,10,10,0.34)_0%,rgba(10,10,10,0.12)_60%,rgba(10,10,10,0.28)_100%)]"
+        />
       </motion.div>
     </motion.div>
-  )
-
-  return spec.wrapperClass ? (
-    <div className={spec.wrapperClass}>{cardNode}</div>
-  ) : (
-    cardNode
   )
 }
 
@@ -298,12 +191,32 @@ export function HeroSection({
   const { setCursor, resetCursor } = useCursor()
   const navigate = useNavigate()
 
-  const { scrollYProgress } = useScroll({
-    target: heroRef,
-    offset: ['start start', 'end start'],
-  })
+  const [viewport, setViewport] = useState(() => ({
+    width: typeof window !== 'undefined' ? window.innerWidth : 1440,
+    height: typeof window !== 'undefined' ? window.innerHeight : 900,
+  }))
+  const [isScrolled, setIsScrolled] = useState(false)
+  const [isPanPhase, setIsPanPhase] = useState(false)
+  const [activeFrameIndex, setActiveFrameIndex] = useState(0)
 
-  const heroParallaxY = useTransform(scrollYProgress, [0, 1], ['0vh', '14vh'])
+  useEffect(() => {
+    const handleResize = () => {
+      setViewport({
+        width: window.innerWidth,
+        height: window.innerHeight,
+      })
+    }
+    window.addEventListener('resize', handleResize, { passive: true })
+    return () => window.removeEventListener('resize', handleResize)
+  }, [])
+
+  // Preload hero collage photos so scroll transitions never flash blank frames
+  useEffect(() => {
+    content.photos.forEach((photo) => {
+      const img = new Image()
+      img.src = photo.src
+    })
+  }, [content.photos])
 
   useEffect(() => {
     if (!onReplayIntro) return
@@ -326,86 +239,228 @@ export function HeroSection({
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [onReplayIntro])
 
-  const displayChars = Array.from(content.displayWord)
-  const centerIndex = (displayChars.length - 1) / 2
-  const navDelays = [0.8, 0.7, 0.8, 0.85]
+  const { scrollYProgress } = useScroll({
+    target: heroRef,
+    offset: ['start start', 'end end'],
+  })
+
+  const smoothProgress = useSpring(scrollYProgress, {
+    stiffness: 260,
+    damping: 32,
+    mass: 0.3,
+  })
+
+  const isMobile = viewport.width < 810
+  const panelW = isMobile
+    ? Math.round(viewport.width * 0.88)
+    : Math.min(1200, Math.round(viewport.width * 0.8333))
+  const totalPanDistance = Math.max(0, (content.photos.length - 1) * panelW)
+
+  const trackX = useTransform(
+    smoothProgress,
+    PHASE_TIMES,
+    [0, 0, 0, 0, -totalPanDistance],
+  )
+
+  const stickyTextScale = useTransform(
+    smoothProgress,
+    [0, 0.5, 1],
+    [1, 1, isMobile ? 1.08 : 1.32],
+  )
+
+  const chromeOpacity = useTransform(smoothProgress, [0, 0.075], [1, 0])
+  const panMetaOpacity = useTransform(smoothProgress, [0.46, 0.54, 0.96, 1], [0, 1, 1, 0])
+
+  useMotionValueEvent(smoothProgress, 'change', (latest) => {
+    const scrolled = latest >= 0.05
+    setIsScrolled((prev) => (prev === scrolled ? prev : scrolled))
+
+    const inPan = latest >= 0.48
+    setIsPanPhase((prev) => (prev === inPan ? prev : inPan))
+
+    if (latest < 0.5) {
+      setActiveFrameIndex((prev) => (prev === 0 ? prev : 0))
+      return
+    }
+    const panFraction = Math.min(1, Math.max(0, (latest - 0.5) / 0.5))
+    const nextIdx = Math.min(
+      content.photos.length - 1,
+      Math.round(panFraction * (content.photos.length - 1)),
+    )
+    setActiveFrameIndex((prev) => (prev === nextIdx ? prev : nextIdx))
+  })
+
+  const handleNavClick = (href: string) => {
+    resetCursor()
+    if (href.startsWith('#')) {
+      document.getElementById(href.slice(1))?.scrollIntoView({
+        behavior: shouldReduceMotion ? 'auto' : 'smooth',
+      })
+      return
+    }
+    if (href.startsWith('/')) {
+      navigate(href)
+      return
+    }
+    window.location.href = href
+  }
+
+  const handleSelectPhoto = (archiveIndex: number) => {
+    resetCursor()
+    navigate(`/archives?rel=${archiveIndex}`)
+  }
+
+  if (shouldReduceMotion) {
+    const centerPhoto = content.photos[0]
+    return (
+      <section
+        ref={heroRef}
+        id="hero"
+        aria-label="Portfolio Hero"
+        className="relative w-full bg-[#0a0a0a] text-[#f4efe6]"
+      >
+        <div className="relative flex min-h-dvh w-full flex-col justify-between px-[7vw] py-6">
+          <header className="flex items-center justify-between">
+            <a href="#hero" className="mediumText text-[#f4efe6]">
+              {content.brandLabel}
+            </a>
+            <nav aria-label="Primary" className="smallText hidden gap-3 sm:flex">
+              {content.navLinks.map((link) => (
+                <a
+                  key={link.label}
+                  href={link.href}
+                  onClick={(e) => {
+                    if (link.href.startsWith('/') || link.href.startsWith('#')) {
+                      e.preventDefault()
+                      handleNavClick(link.href)
+                    }
+                  }}
+                  className="nav-btn"
+                >
+                  {link.label}
+                </a>
+              ))}
+            </nav>
+            <a href={content.ctaHref} className="main-btn smallText">
+              <span className="main-btn__icon" aria-hidden="true" />
+              <span className="main-btn__label">{content.ctaLabel}</span>
+            </a>
+          </header>
+
+          <div className="relative my-8 flex items-center justify-center">
+            {centerPhoto && (
+              <div className="relative h-[58vh] w-full max-w-4xl overflow-hidden">
+                <img
+                  src={centerPhoto.src}
+                  alt={centerPhoto.alt}
+                  className="h-full w-full object-cover brightness-75"
+                />
+              </div>
+            )}
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
+              <p className="mb-3 text-[13px] font-semibold uppercase tracking-[0.14em] text-[#f4c518]">
+                {content.eyebrow}
+              </p>
+              <h1 className="font-['Instrument_Serif',Georgia,serif] text-[clamp(2.75rem,6.6vw,6rem)] font-normal leading-[1.02] tracking-[-0.01em] text-white">
+                {content.headlineLines[0]}
+                <br />
+                {content.headlineLines[1]}
+              </h1>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-end justify-between gap-4 text-xs text-[#f4efe6]/80">
+            <p className="max-w-md">{content.bio}</p>
+            <span>
+              {content.location} | {content.scrollPrompt}
+            </span>
+          </div>
+        </div>
+
+        {/* Accessible horizontal strip fallback for reduced motion */}
+        <div className="flex snap-x snap-mandatory gap-4 overflow-x-auto px-[7vw] pb-12">
+          {content.photos.map((photo) => (
+            <button
+              key={photo.id}
+              type="button"
+              onClick={() => handleSelectPhoto(photo.archiveIndex)}
+              className="h-[60vh] w-[80vw] max-w-[900px] shrink-0 snap-center overflow-hidden bg-[#141210]"
+            >
+              <img
+                src={photo.src}
+                alt={photo.alt}
+                className="h-full w-full object-cover"
+              />
+            </button>
+          ))}
+        </div>
+      </section>
+    )
+  }
+
+  const activePhoto = content.photos[activeFrameIndex] ?? content.photos[0]
 
   return (
-    <motion.section
+    <section
       ref={heroRef}
       id="hero"
       aria-label="Portfolio Hero"
-      style={shouldReduceMotion ? undefined : { y: heroParallaxY }}
-      className="relative flex h-dvh w-full items-end overflow-hidden bg-[#ffffff] text-[#11110f]"
+      className="relative flex w-full flex-col items-center bg-[#0a0a0a] text-[#f4efe6] [overflow-x:clip]"
     >
-      {/* Top Navigation */}
-      <header className="layout-grid pointer-events-auto absolute top-0 right-0 left-0 z-20 mt-[4vw] sm:mt-[2vw]">
-        <div className="mediumText col-span-3 flex items-center justify-start">
-          <a
-            href="#hero"
-            className="nav-btn cursor-pointer"
-            onMouseEnter={() => setCursor({ hover: true })}
-            onMouseLeave={resetCursor}
-          >
-            <ClipReveal ready={revealReady} delay={0.9}>
-              {content.brandLabel}
-            </ClipReveal>
-          </a>
-        </div>
-
-        <nav
-          aria-label="Primary"
-          className="smallText col-span-6 hidden items-center justify-center sm:flex"
+      {/* Sticky Full-Viewport Stage */}
+      <div className="sticky top-0 h-dvh w-full overflow-hidden bg-[#0a0a0a]">
+        {/* Initial Top Navigation Overlay (fades out cleanly once scroll begins) */}
+        <motion.header
+          style={{ opacity: chromeOpacity }}
+          className={`layout-grid absolute top-0 right-0 left-0 z-30 mt-[4vw] sm:mt-[2vw] ${
+            isScrolled ? 'pointer-events-none' : 'pointer-events-auto'
+          }`}
         >
-          <span className="nav-group flex gap-[0.25vw]">
-            {content.navLinks.map((link, index) => (
-              <a
-                key={link.label}
-                href={link.href}
-                className="nav-btn cursor-pointer"
-                onMouseEnter={() => setCursor({ hover: true })}
-                onMouseLeave={resetCursor}
-                onClick={(event) => {
-                  if (link.href.startsWith('/')) {
-                    event.preventDefault()
-                    resetCursor()
-                    navigate(link.href)
-                  }
-                }}
-              >
-                <ClipReveal ready={revealReady} delay={navDelays[index] ?? 0.8}>
-                  {link.label}
-                </ClipReveal>
-              </a>
-            ))}
-          </span>
-        </nav>
+          <div className="mediumText col-span-3 flex items-center justify-start">
+            <a
+              href="#hero"
+              className="nav-btn cursor-pointer text-[#f4efe6]"
+              onMouseEnter={() => setCursor({ hover: true })}
+              onMouseLeave={resetCursor}
+            >
+              {content.brandLabel}
+            </a>
+          </div>
 
-        <div className="relative col-span-3 flex items-center justify-end">
-          <div className="drop-shadow-yellow rounded-[1vw] sm:rounded-[0.25vw]">
-            <div className="overflow-hidden">
-              <motion.a
+          <nav
+            aria-label="Primary"
+            className="smallText col-span-6 hidden items-center justify-center sm:flex"
+          >
+            <span className="nav-group flex gap-[0.45vw] text-[#f4efe6]">
+              {content.navLinks.map((link) => (
+                <a
+                  key={link.label}
+                  href={link.href}
+                  className="nav-btn cursor-pointer"
+                  onMouseEnter={() => setCursor({ hover: true })}
+                  onMouseLeave={resetCursor}
+                  onClick={(event) => {
+                    if (link.href.startsWith('/') || link.href.startsWith('#')) {
+                      event.preventDefault()
+                      handleNavClick(link.href)
+                    }
+                  }}
+                >
+                  {link.label}
+                </a>
+              ))}
+            </span>
+          </nav>
+
+          <div className="relative col-span-3 flex items-center justify-end">
+            <div className="drop-shadow-yellow rounded-[1vw] sm:rounded-[0.25vw]">
+              <a
                 href={content.ctaHref}
                 className="main-btn smallText"
                 onMouseEnter={() =>
-                  setCursor({ text: 'Book shoot', bg: '#11110f', fg: '#ffd83d' })
+                  setCursor({ text: 'Book shoot', bg: '#f4efe6', fg: '#11110f' })
                 }
                 onMouseLeave={resetCursor}
-                initial={shouldReduceMotion ? { opacity: 0 } : { y: '100%' }}
-                animate={
-                  revealReady
-                    ? shouldReduceMotion
-                      ? { opacity: 1 }
-                      : { y: '0%' }
-                    : shouldReduceMotion
-                      ? { opacity: 0 }
-                      : { y: '100%' }
-                }
-                transition={{
-                  duration: shouldReduceMotion ? 0.25 : 0.85,
-                  delay: shouldReduceMotion ? 0 : 0.9,
-                  ease: CLIP_REVEAL_EASE,
-                }}
               >
                 <span className="main-btn__icon" aria-hidden="true" />
                 <span className="main-btn__label">
@@ -416,108 +471,157 @@ export function HeroSection({
                     </span>
                   </span>
                 </span>
-              </motion.a>
+              </a>
             </div>
+
+            {onReplayIntro && (
+              <button
+                type="button"
+                onClick={onReplayIntro}
+                onMouseEnter={() => setCursor({ hover: true })}
+                onMouseLeave={resetCursor}
+                className="absolute bottom-[-1.8vw] hidden cursor-pointer text-[1vw] font-normal text-[#f4efe6]/35 transition-colors duration-300 hover:text-[#f4efe6]/80 sm:block"
+              >
+                {content.helperLabel}
+              </button>
+            )}
+          </div>
+        </motion.header>
+
+        {/* Left-Edge Scroll Phase Tick Indicator */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute top-1/2 left-3 z-20 hidden -translate-y-1/2 flex-col gap-2.5 sm:flex"
+        >
+          {TICK_THRESHOLDS.map((_, idx) => (
+            <ScrollTickBar key={idx} index={idx} progress={smoothProgress} />
+          ))}
+        </div>
+
+        {/* Horizontal Unfolding Panel Track */}
+        <motion.div
+          style={{
+            width: `${panelW}px`,
+            left: `${(viewport.width - panelW) / 2}px`,
+            x: trackX,
+          }}
+          className="pointer-events-none absolute top-0 flex h-full flex-row items-center justify-start gap-0 overflow-visible will-change-transform"
+        >
+          {content.photos.map((photo, idx) => (
+            <PanelItem
+              key={photo.id}
+              photo={photo}
+              index={idx}
+              panelW={panelW}
+              viewport={viewport}
+              isMobile={isMobile}
+              progress={smoothProgress}
+              revealReady={revealReady}
+              isPanPhase={isPanPhase}
+              onSelectPhoto={handleSelectPhoto}
+              onHoverPhoto={() =>
+                setCursor({ text: 'View frame', bg: '#ffd83d', fg: '#11110f' })
+              }
+              onLeavePhoto={resetCursor}
+            />
+          ))}
+        </motion.div>
+
+        {/* Centered Sticky Editorial Headline Overlay */}
+        <div className="pointer-events-none absolute top-1/2 left-1/2 z-20 flex w-full max-w-[340px] -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center sm:max-w-[720px] lg:max-w-[1000px]">
+          <motion.div
+            style={{ scale: stickyTextScale }}
+            className="flex w-full flex-col items-center justify-center gap-3 px-5 text-center will-change-transform sm:gap-4 sm:px-6 lg:px-10"
+          >
+            <motion.p
+              initial={{ opacity: 0, y: 16 }}
+              animate={revealReady ? { opacity: 1, y: 0 } : { opacity: 0, y: 16 }}
+              transition={{ type: 'spring', bounce: 0.2, duration: 0.55, delay: 0.14 }}
+              className="text-[12px] font-semibold uppercase tracking-[0.14em] text-[#f4c518] drop-shadow-[0_2px_12px_rgba(0,0,0,0.65)] sm:text-[13px]"
+            >
+              {content.eyebrow}
+            </motion.p>
+
+            <h1 className="font-['Instrument_Serif',Georgia,serif] text-[clamp(2.75rem,6.6vw,6rem)] font-normal leading-[1.02] tracking-[-0.01em] text-white drop-shadow-[0_6px_28px_rgba(0,0,0,0.55)]">
+              {content.headlineLines.map((line, lineIdx) => (
+                <span key={line} className="block">
+                  {line.split(' ').map((word, wordIdx) => (
+                    <motion.span
+                      key={`${lineIdx}-${wordIdx}`}
+                      initial={{ opacity: 0, y: 16 }}
+                      animate={
+                        revealReady ? { opacity: 1, y: 0 } : { opacity: 0, y: 16 }
+                      }
+                      transition={{
+                        type: 'spring',
+                        bounce: 0.2,
+                        duration: 0.55,
+                        delay: 0.18 + (lineIdx * 2 + wordIdx) * 0.06,
+                      }}
+                      className="inline-block"
+                    >
+                      {word}
+                      {wordIdx < line.split(' ').length - 1 ? '\u00A0' : ''}
+                    </motion.span>
+                  ))}
+                </span>
+              ))}
+            </h1>
+          </motion.div>
+        </div>
+
+        {/* Initial Bottom Bio & Location Strip */}
+        <motion.div
+          style={{ opacity: chromeOpacity }}
+          className="layout-grid pointer-events-none absolute right-0 bottom-0 left-0 z-20 mb-[4vw] w-full text-[#f4efe6]/85 sm:mb-[2vw]"
+        >
+          <div className="extraSmallTextBold col-span-4 mb-[4vw] sm:col-span-3 sm:mb-0">
+            <p>{content.bio}</p>
           </div>
 
-          {onReplayIntro && (
-            <button
-              type="button"
-              onClick={onReplayIntro}
-              className="absolute bottom-[-1.75vw] hidden cursor-pointer text-[1vw] font-normal text-[#11110f]/20 transition-colors duration-300 hover:text-[#11110f]/55 sm:block"
-            >
-              <ClipReveal ready={revealReady} delay={1.75}>
-                {content.helperLabel}
-              </ClipReveal>
-            </button>
-          )}
-        </div>
-      </header>
-
-      {/* Giant Centered Display Wordmark */}
-      <h1 className="pointer-events-none absolute top-[26%] left-1/2 -translate-x-1/2 -translate-y-[30%] whitespace-nowrap text-[24vw] font-medium leading-none tracking-[-0.07em] md:text-[20vw] will-change-transform [font-kerning:none]">
-        <span className="sr-only">{content.displayWord}</span>
-        <span
-          aria-hidden="true"
-          className="inline-block overflow-hidden"
-          style={{
-            margin: '-0.2em -0.08em',
-            padding: '0.2em 0.08em',
-            perspective: '1400px',
-            transformStyle: 'preserve-3d',
-          }}
-        >
-          {displayChars.map((char, idx) => {
-            const centerDistance = Math.abs(idx - centerIndex)
-            return (
-              <motion.span
-                key={`${char}-${idx}`}
-                className="inline-block will-change-transform"
-                style={{
-                  transformOrigin: '50% 100%',
-                  transformStyle: 'preserve-3d',
-                }}
-                initial={
-                  shouldReduceMotion
-                    ? { opacity: 0 }
-                    : { y: '125%', rotateX: 88, scaleY: 1.4, opacity: 1 }
-                }
-                animate={
-                  revealReady
-                    ? shouldReduceMotion
-                      ? { opacity: 1 }
-                      : { y: '0%', rotateX: 0, scaleY: 1, opacity: 1 }
-                    : shouldReduceMotion
-                      ? { opacity: 0 }
-                      : { y: '125%', rotateX: 88, scaleY: 1.4, opacity: 1 }
-                }
-                transition={{
-                  duration: shouldReduceMotion ? 0.3 : 1.2,
-                  delay: shouldReduceMotion ? 0 : 0.35 + centerDistance * 0.055,
-                  ease: EXPO_OUT_EASE,
-                }}
-              >
-                {char === ' ' ? '\u00A0' : char}
-              </motion.span>
-            )
-          })}
-        </span>
-      </h1>
-
-      {/* 3 Floating Perspective Photo Cards */}
-      <div className="pointer-events-none absolute top-[calc(28%+10vw)] left-1/2 z-10 h-fit w-fit -translate-x-1/2 [perspective:1600px]">
-        {content.photos.map((photo) => (
-          <FloatingPhotoCard
-            key={photo.id}
-            photo={photo}
-            scrollYProgress={scrollYProgress}
-            revealReady={revealReady}
-          />
-        ))}
-      </div>
-
-      {/* Bottom Caption & Location Row */}
-      <div className="layout-grid pointer-events-auto relative z-20 mb-[4vw] h-fit w-full sm:mb-[2vw]">
-        <div className="extraSmallTextBold col-span-4 mb-[8vw] sm:col-span-3 sm:mb-0">
-          <ClipReveal ready={revealReady} delay={1.35}>
-            <p>{content.bio}</p>
-          </ClipReveal>
-        </div>
-
-        <div className="extraSmallTextBold col-span-6 mb-[10vw] flex items-end space-x-2 whitespace-nowrap sm:col-span-4 sm:col-start-9 sm:mb-0 md:justify-end">
-          <ClipReveal ready={revealReady} delay={1.35}>
+          <div className="extraSmallTextBold col-span-6 flex items-end space-x-2 whitespace-nowrap sm:col-span-4 sm:col-start-9 md:justify-end">
             <span>{content.location}</span>
-          </ClipReveal>
-          <span className="flex w-[3vw] items-center justify-center">
-            <ClipReveal ready={revealReady} delay={1.45}>
-              <span>|</span>
-            </ClipReveal>
-          </span>
-          <ClipReveal ready={revealReady} delay={1.5}>
+            <span className="flex w-[3vw] items-center justify-center">|</span>
             <span>{content.scrollPrompt}</span>
-          </ClipReveal>
-        </div>
+          </div>
+        </motion.div>
+
+        {/* Active Horizontal Frame Caption & Counter during Pan Phase */}
+        <motion.div
+          style={{ opacity: panMetaOpacity }}
+          className="pointer-events-none absolute right-[7vw] bottom-6 left-[7vw] z-20 flex items-baseline justify-between text-xs uppercase tracking-[0.14em] text-[#f4efe6]/85 drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)]"
+        >
+          <span>
+            {activePhoto?.title} — {activePhoto?.location}
+          </span>
+          <span className="tabular-nums">
+            {String(activeFrameIndex + 1).padStart(2, '0')} /{' '}
+            {String(content.photos.length).padStart(2, '0')}
+          </span>
+        </motion.div>
       </div>
-    </motion.section>
+
+      {/* Scroll-Phase Marker Spacers matching the 4-stage choreography */}
+      <div
+        id="markerDrift"
+        aria-hidden="true"
+        className="h-[75vh] w-full shrink-0 sm:h-[100vh]"
+      />
+      <div
+        id="markerZoom"
+        aria-hidden="true"
+        className="h-[100vh] w-full shrink-0 sm:h-[140vh]"
+      />
+      <div
+        id="phaseUnfold"
+        aria-hidden="true"
+        className="h-[85vh] w-full shrink-0 sm:h-[115vh]"
+      />
+      <div
+        id="phasePan"
+        aria-hidden="true"
+        className="h-[280vh] w-full shrink-0 sm:h-[420vh]"
+      />
+    </section>
   )
 }
