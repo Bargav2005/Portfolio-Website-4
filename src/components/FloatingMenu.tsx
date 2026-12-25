@@ -37,6 +37,13 @@ const DEFAULT_ITEMS: MenuItem[] = [
     cursorFg: '#11110f',
   },
   {
+    label: 'Projects',
+    href: '/projects',
+    hoverTitle: 'Selected works',
+    cursorBg: '#11110f',
+    cursorFg: '#ffd83d',
+  },
+  {
     label: 'Archives',
     href: '/archives',
     hoverTitle: 'Browse index',
@@ -309,7 +316,7 @@ export function FloatingMenu({
           >
             {/* Primary Giant Stacked Navigation Links */}
             <nav aria-label="Fullscreen Menu" className="relative z-10 flex flex-col items-center">
-              <ul className="flex flex-col items-center gap-[1.5vw] sm:gap-0">
+              <ul className="flex flex-col items-center gap-1 sm:gap-0.5">
                 {items.map((item, idx) => (
                   <li
                     key={item.label}
@@ -348,7 +355,7 @@ export function FloatingMenu({
                         <motion.span
                           variants={shouldReduceMotion ? undefined : ROLL_VARIANTS}
                           transition={HOVER_SPRING}
-                          className="relative block text-center text-[15vw] font-semibold uppercase leading-[1.02] tracking-[-0.04em] text-[#11110f] sm:text-[9.5vw] sm:leading-[0.94]"
+                          className="relative block text-center text-[13vw] font-semibold uppercase leading-[1.02] tracking-[-0.04em] text-[#11110f] sm:text-[7.5vw] sm:leading-[0.94]"
                         >
                           <span>{item.label}</span>
                           <span

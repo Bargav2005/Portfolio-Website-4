@@ -10,7 +10,10 @@ import { RouteTransition } from './components/RouteTransition'
 import { ShowcaseIndexSection } from './components/ShowcaseIndexSection'
 import { SiteFooter } from './components/SiteFooter'
 import { AboutPage } from './pages/AboutPage'
+import { ArchivesFocusPage } from './pages/ArchivesFocusPage'
 import { ArchivesPage } from './pages/ArchivesPage'
+import { ProjectsPage } from './pages/ProjectsPage'
+import { WorksPage } from './pages/WorksPage'
 
 function HomePage({
   heroReady,
@@ -72,6 +75,33 @@ function ArchivesRoute() {
   )
 }
 
+function ArchivesFocusRoute() {
+  return (
+    <>
+      <FloatingMenu brandName="Jayathra" forceShow hideRightPill />
+      <ArchivesFocusPage />
+    </>
+  )
+}
+
+function ProjectsRoute() {
+  return (
+    <>
+      <FloatingMenu brandName="Jayathra" forceShow hideRightPill />
+      <ProjectsPage />
+    </>
+  )
+}
+
+function WorksRoute() {
+  return (
+    <>
+      <FloatingMenu brandName="Jayathra" forceShow hideRightPill />
+      <WorksPage />
+    </>
+  )
+}
+
 export function App() {
   const [loaderKey, setLoaderKey] = useState(0)
   const [heroReady, setHeroReady] = useState(false)
@@ -101,7 +131,11 @@ export function App() {
                   element={<HomePage heroReady={heroReady} onReplayIntro={handleReplay} />}
                 />
                 <Route path="/about" element={<AboutRoute />} />
+                <Route path="/projects" element={<ProjectsRoute />} />
+                <Route path="/works" element={<WorksRoute />} />
+                <Route path="/works/:slug" element={<WorksRoute />} />
                 <Route path="/archives" element={<ArchivesRoute />} />
+                <Route path="/archives/focus" element={<ArchivesFocusRoute />} />
               </Routes>
             )}
           </RouteTransition>

@@ -1,521 +1,265 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
-import { useAnimationFrame, useReducedMotion } from 'motion/react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { motion, useAnimationFrame, useReducedMotion } from 'motion/react'
 import { ARCHIVE_PHOTOS, type ArchivePhoto } from '../data/archivesData'
 import { useCursor } from '../components/cursorContext'
 
 interface ArchivesPageProps {
+  backdropText?: string
   photos?: ArchivePhoto[]
 }
 
+interface GridCell {
+  key: string
+  cycle: number
+  slotInCycle: number
+  photo: ArchivePhoto
+}
+
 const DESKTOP_BREAKPOINT = 768
-const DESKTOP_THUMB_W = 80
-const DESKTOP_THUMB_GAP = 16
-const DESKTOP_WAVE_RADIUS = 280
-const DESKTOP_WAVE_PEAK = 64
+const INITIAL_CYCLES = 2
+const EASE_REVEAL: [number, number, number, number] = [0.22, 1, 0.36, 1]
 
-const MOBILE_THUMB_H = 64
-const MOBILE_THUMB_GAP = 12
-const MOBILE_WAVE_RADIUS = 220
-const MOBILE_WAVE_PEAK = 24
-
-export function ArchivesPage({ photos = ARCHIVE_PHOTOS }: ArchivesPageProps) {
+export function ArchivesPage({
+  backdropText = 'Archives',
+  photos = ARCHIVE_PHOTOS,
+}: ArchivesPageProps) {
   const navigate = useNavigate()
-  const [searchParams] = useSearchParams()
   const shouldReduceMotion = useReducedMotion()
   const { setCursor, resetCursor } = useCursor()
 
-  const initialRelParam = Number.parseInt(searchParams.get('rel') ?? '1', 10)
-  const initialIndex = Number.isFinite(initialRelParam)
-    ? Math.min(Math.max(initialRelParam - 1, 0), photos.length - 1)
-    : 0
+  const [cycleCount, setCycleCount] = useState(INITIAL_CYCLES)
+  const [viewportWidth, setViewportWidth] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1440,
+  )
 
-  const [activeIndex, setActiveIndex] = useState(initialIndex)
-  const [viewport, setViewport] = useState(() => ({
-    width: typeof window !== 'undefined' ? window.innerWidth : 1440,
-    height: typeof window !== 'undefined' ? window.innerHeight : 900,
-  }))
+  const isDesktop = viewportWidth >= DESKTOP_BREAKPOINT
+  const columnCount = isDesktop ? 5 : 3
 
-  const isMobile = viewport.width < DESKTOP_BREAKPOINT
+  // Ensure each repeated cycle length is divisible by columnCount so staggered columns never jump
+  const cyclePhotos = useMemo(() => {
+    const usableCount = Math.floor(photos.length / columnCount) * columnCount
+    return usableCount > 0 ? photos.slice(0, usableCount) : photos
+  }, [columnCount, photos])
 
-  const desktopCardRefs = useRef<Array<HTMLSpanElement | null>>([])
-  const mobileCardRefs = useRef<Array<HTMLSpanElement | null>>([])
-  const mobileRailRef = useRef<HTMLDivElement>(null)
-
-  const currentOffsetsRef = useRef<number[]>(photos.map(() => 0))
-  const activeIndexRef = useRef(initialIndex)
-  const touchStartXRef = useRef<number | null>(null)
-  const hasScrolledInitialRef = useRef(false)
-
-  // Deterministic precomputed layout metrics so zero DOM layout reads happen during scroll frames
-  const desktopLayout = useMemo(() => {
-    const heights = photos.map((p) => Math.round((DESKTOP_THUMB_W * p.height) / p.width))
-    const firstH = heights[0] ?? 60
-    const lastH = heights[heights.length - 1] ?? 60
-    const padTop = viewport.height / 2 - firstH / 2
-    const padBottom = viewport.height / 2 - lastH / 2
-
-    const centersY: number[] = []
-    let cursorY = padTop
-    for (let i = 0; i < heights.length; i++) {
-      centersY.push(cursorY + heights[i] / 2)
-      cursorY += heights[i] + (i < heights.length - 1 ? DESKTOP_THUMB_GAP : 0)
-    }
-
-    return {
-      heights,
-      padTop,
-      padBottom,
-      totalHeight: cursorY + padBottom,
-      centersY,
-    }
-  }, [photos, viewport.height])
-
-  const mobileLayout = useMemo(() => {
-    const widths = photos.map((p) => Math.round((MOBILE_THUMB_H * p.width) / p.height))
-    const firstW = widths[0] ?? 50
-    const lastW = widths[widths.length - 1] ?? 50
-    const padLeft = viewport.width / 2 - firstW / 2
-    const padRight = viewport.width / 2 - lastW / 2
-
-    const centersX: number[] = []
-    let cursorX = padLeft
-    for (let i = 0; i < widths.length; i++) {
-      centersX.push(cursorX + widths[i] / 2)
-      cursorX += widths[i] + (i < widths.length - 1 ? MOBILE_THUMB_GAP : 0)
-    }
-
-    const totalStripWidth = cursorX + padRight
-    const maxScroll = Math.max(0, totalStripWidth - viewport.width)
-
-    return {
-      widths,
-      padLeft,
-      padRight,
-      totalStripWidth,
-      maxScroll,
-      scrollPageHeight: viewport.height + maxScroll,
-      centersX,
-    }
-  }, [photos, viewport.height, viewport.width])
-
-  const getTargetScrollForIndex = useCallback(
-    (index: number) => {
-      const clamped = Math.min(Math.max(index, 0), photos.length - 1)
-      if (isMobile) {
-        const centerX = mobileLayout.centersX[clamped] ?? 0
-        return Math.min(Math.max(centerX - viewport.width / 2, 0), mobileLayout.maxScroll)
+  const cells = useMemo<GridCell[]>(() => {
+    const list: GridCell[] = []
+    for (let c = 0; c < cycleCount; c++) {
+      for (let i = 0; i < cyclePhotos.length; i++) {
+        list.push({
+          key: `c${c}-${i}-${cyclePhotos[i].id}`,
+          cycle: c,
+          slotInCycle: i,
+          photo: cyclePhotos[i],
+        })
       }
-      const centerY = desktopLayout.centersY[clamped] ?? 0
-      return Math.max(0, centerY - viewport.height / 2)
-    },
-    [
-      desktopLayout.centersY,
-      isMobile,
-      mobileLayout.centersX,
-      mobileLayout.maxScroll,
-      photos.length,
-      viewport.height,
-      viewport.width,
-    ],
-  )
+    }
+    return list
+  }, [cycleCount, cyclePhotos])
 
-  const scrollToIndex = useCallback(
-    (index: number, behavior: ScrollBehavior = 'smooth') => {
-      const targetTop = getTargetScrollForIndex(index)
-      window.scrollTo({
-        top: targetTop,
-        behavior: shouldReduceMotion ? 'auto' : behavior,
-      })
-    },
-    [getTargetScrollForIndex, shouldReduceMotion],
-  )
+  const spacerRef = useRef<HTMLDivElement>(null)
+  const stageRef = useRef<HTMLDivElement>(null)
+  const smoothScrollYRef = useRef(0)
+  const lastSpacerHeightRef = useRef(0)
+  const appendPendingRef = useRef(false)
 
-  // Keep viewport metrics reactive
   useEffect(() => {
     const handleResize = () => {
-      setViewport({
-        width: window.innerWidth,
-        height: window.innerHeight,
-      })
+      setViewportWidth(window.innerWidth)
     }
     window.addEventListener('resize', handleResize, { passive: true })
     return () => window.removeEventListener('resize', handleResize)
   }, [])
 
-  // Jump cleanly to `?rel=N` on mount
+  // Start cleanly at scroll top when entering `/archives`
   useEffect(() => {
-    if (hasScrolledInitialRef.current) return
-    hasScrolledInitialRef.current = true
-    const targetTop = getTargetScrollForIndex(initialIndex)
-    window.scrollTo({ top: targetTop, behavior: 'instant' })
-    activeIndexRef.current = initialIndex
-  }, [getTargetScrollForIndex, initialIndex])
-
-  // Sync `?rel=` when deep link parameter changes via external navigation
-  useEffect(() => {
-    if (!Number.isFinite(initialRelParam)) return
-    const nextIdx = Math.min(Math.max(initialRelParam - 1, 0), photos.length - 1)
-    if (nextIdx !== activeIndexRef.current) {
-      setActiveIndex(nextIdx)
-      activeIndexRef.current = nextIdx
-      scrollToIndex(nextIdx, 'instant')
-    }
-  }, [initialRelParam, photos.length, scrollToIndex])
-
-  // Preload full-resolution archive frames in background so active swap has zero flicker
-  useEffect(() => {
-    photos.forEach((item) => {
-      const fullImg = new Image()
-      fullImg.src = item.src
-    })
-  }, [photos])
-
-  // Convert horizontal wheel gestures into vertical scroll so trackpads feel natural
-  useEffect(() => {
-    const handleWheel = (event: WheelEvent) => {
-      if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
-        event.preventDefault()
-        window.scrollBy(0, event.deltaX)
-      }
-    }
-    window.addEventListener('wheel', handleWheel, { passive: false })
-    return () => window.removeEventListener('wheel', handleWheel)
+    window.scrollTo({ top: 0, behavior: 'instant' })
+    smoothScrollYRef.current = 0
   }, [])
 
-  // Touch horizontal swipe support on mobile to scrub the bottom strip
-  useEffect(() => {
-    if (!isMobile) return
+  // Release endless-append lock once the new cycle mounts
+  useLayoutEffect(() => {
+    appendPendingRef.current = false
+  }, [cycleCount])
 
-    const handleTouchStart = (event: TouchEvent) => {
-      if (event.touches.length !== 1) return
-      touchStartXRef.current = event.touches[0].clientX
-    }
-
-    const handleTouchMove = (event: TouchEvent) => {
-      if (touchStartXRef.current === null || event.touches.length !== 1) return
-      const currentX = event.touches[0].clientX
-      const deltaX = touchStartXRef.current - currentX
-      touchStartXRef.current = currentX
-      window.scrollBy(0, deltaX * 1.15)
-    }
-
-    const handleTouchEnd = () => {
-      touchStartXRef.current = null
-    }
-
-    window.addEventListener('touchstart', handleTouchStart, { passive: true })
-    window.addEventListener('touchmove', handleTouchMove, { passive: true })
-    window.addEventListener('touchend', handleTouchEnd, { passive: true })
-    return () => {
-      window.removeEventListener('touchstart', handleTouchStart)
-      window.removeEventListener('touchmove', handleTouchMove)
-      window.removeEventListener('touchend', handleTouchEnd)
-    }
-  }, [isMobile])
-
-  // Keyboard navigation (`ArrowDown`/`ArrowRight`, `ArrowUp`/`ArrowLeft`)
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
-        event.preventDefault()
-        const nextIdx = Math.min(photos.length - 1, activeIndexRef.current + 1)
-        scrollToIndex(nextIdx, 'smooth')
-      } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
-        event.preventDefault()
-        const prevIdx = Math.max(0, activeIndexRef.current - 1)
-        scrollToIndex(prevIdx, 'smooth')
-      }
-    }
-
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [photos.length, scrollToIndex])
-
-  // Live RAF indexing loop: computes quadratic bell-curve wave & syncs closest-to-center index
+  // Continuous inertial scroll + endless cycle appending
   useAnimationFrame((_time, delta) => {
+    const stageEl = stageRef.current
+    const spacerEl = spacerRef.current
+    if (!stageEl || !spacerEl) return
 
-    const alpha = shouldReduceMotion ? 1 : 1 - Math.exp(-Math.min(delta, 50) / 55)
-    const offsets = currentOffsetsRef.current
-    const scrollY = window.scrollY
-
-    let closestIdx = activeIndexRef.current
-    let bestDistance = Number.POSITIVE_INFINITY
-
-    if (!isMobile) {
-      const vpCenterY = viewport.height / 2
-      const centersY = desktopLayout.centersY
-      const cardEls = desktopCardRefs.current
-
-      for (let i = 0; i < centersY.length; i++) {
-        const dist = Math.abs(centersY[i] - scrollY - vpCenterY)
-        if (dist < bestDistance) {
-          bestDistance = dist
-          closestIdx = i
-        }
-
-        const targetOffset =
-          !shouldReduceMotion && dist < DESKTOP_WAVE_RADIUS
-            ? Math.pow(1 - dist / DESKTOP_WAVE_RADIUS, 2) * DESKTOP_WAVE_PEAK
-            : 0
-
-        const nextOffset = offsets[i] + (targetOffset - offsets[i]) * alpha
-        offsets[i] = Math.abs(nextOffset) < 0.05 ? 0 : nextOffset
-
-        const cardEl = cardEls[i]
-        if (cardEl) {
-          cardEl.style.transform = `translate3d(${offsets[i].toFixed(2)}px, 0, 0)`
-        }
+    const stageHeight = stageEl.offsetHeight
+    if (isDesktop) {
+      if (Math.abs(stageHeight - lastSpacerHeightRef.current) > 1) {
+        lastSpacerHeightRef.current = stageHeight
+        spacerEl.style.height = `${stageHeight}px`
       }
-    } else {
-      const vpCenterX = viewport.width / 2
-      const clampedScroll = Math.min(Math.max(scrollY, 0), mobileLayout.maxScroll)
-      if (mobileRailRef.current) {
-        mobileRailRef.current.style.transform = `translate3d(${(-clampedScroll).toFixed(2)}px, 0, 0)`
-      }
-
-      const centersX = mobileLayout.centersX
-      const cardEls = mobileCardRefs.current
-
-      for (let i = 0; i < centersX.length; i++) {
-        const dist = Math.abs(centersX[i] - clampedScroll - vpCenterX)
-        if (dist < bestDistance) {
-          bestDistance = dist
-          closestIdx = i
-        }
-
-        const targetLift =
-          !shouldReduceMotion && dist < MOBILE_WAVE_RADIUS
-            ? Math.pow(1 - dist / MOBILE_WAVE_RADIUS, 2) * MOBILE_WAVE_PEAK
-            : 0
-
-        const nextOffset = offsets[i] + (targetLift - offsets[i]) * alpha
-        offsets[i] = Math.abs(nextOffset) < 0.05 ? 0 : nextOffset
-
-        const cardEl = cardEls[i]
-        if (cardEl) {
-          cardEl.style.transform = `translate3d(0, ${(-offsets[i]).toFixed(2)}px, 0)`
-        }
-      }
+    } else if (lastSpacerHeightRef.current !== 0) {
+      lastSpacerHeightRef.current = 0
+      spacerEl.style.removeProperty('height')
+      stageEl.style.removeProperty('transform')
     }
 
-    if (closestIdx !== activeIndexRef.current) {
-      activeIndexRef.current = closestIdx
-      setActiveIndex(closestIdx)
-      const relUrl = `/archives?rel=${closestIdx + 1}`
-      if (window.location.pathname === '/archives') {
-        window.history.replaceState(null, '', relUrl)
-      }
+    const rawScrollY = window.scrollY
+    const alpha =
+      shouldReduceMotion || !isDesktop ? 1 : 1 - Math.exp(-Math.min(delta, 50) / 110)
+
+    if (isDesktop) {
+      const nextY = smoothScrollYRef.current + (rawScrollY - smoothScrollYRef.current) * alpha
+      smoothScrollYRef.current = Math.abs(rawScrollY - nextY) < 0.1 ? rawScrollY : nextY
+      stageEl.style.transform = `translate3d(0, ${(-smoothScrollYRef.current).toFixed(2)}px, 0)`
+    }
+
+    const activeScrollY = isDesktop ? Math.max(rawScrollY, smoothScrollYRef.current) : rawScrollY
+    const distanceRemaining = stageHeight - (activeScrollY + window.innerHeight)
+
+    if (distanceRemaining <= 1400 && !appendPendingRef.current) {
+      appendPendingRef.current = true
+      setCycleCount((prev) => prev + 1)
     }
   })
 
-  const activePhoto = photos[activeIndex] ?? photos[0]
-  const formattedIndex = String(activeIndex + 1).padStart(2, '0')
-  const formattedTotal = String(photos.length).padStart(2, '0')
-
   return (
     <div
+      ref={spacerRef}
       className="relative min-h-dvh w-full bg-[#f5f3f0] text-[#0C0C0C] selection:bg-[#0C0C0C] selection:text-[#f5f3f0]"
-      style={
-        isMobile
-          ? { height: `${mobileLayout.scrollPageHeight}px` }
-          : { minHeight: `${desktopLayout.totalHeight}px` }
-      }
     >
-      {/* Desktop Left Vertical Curved Indexing Strip (mirrors gregorcollienne.com/focus/) */}
-      {!isMobile && (
-        <aside
-          aria-label="Archive photo index strip"
-          className="relative z-20 px-4"
-          style={{
-            paddingTop: `${desktopLayout.padTop}px`,
-            paddingBottom: `${desktopLayout.padBottom}px`,
-          }}
-        >
-          <div className="flex flex-col gap-4">
-            {photos.map((item, idx) => {
-              const thumbH = desktopLayout.heights[idx] ?? 60
-              const isActive = idx === activeIndex
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-index={item.index}
-                  aria-label={`View frame ${item.index}: ${item.title}`}
-                  aria-current={isActive ? 'true' : undefined}
-                  onClick={() => scrollToIndex(idx, 'smooth')}
-                  onMouseEnter={() => setCursor({ hover: true })}
-                  onMouseLeave={resetCursor}
-                  className="block w-[80px] cursor-pointer text-left focus:outline-none"
-                  style={{ height: `${thumbH}px` }}
-                >
-                  <span
-                    ref={(el) => {
-                      desktopCardRefs.current[idx] = el
-                    }}
-                    className="block h-full w-full overflow-hidden bg-[#e8e5e0] will-change-transform"
-                  >
-                    <img
-                      src={item.thumbSrc}
-                      alt={item.alt}
-                      width={DESKTOP_THUMB_W}
-                      height={thumbH}
-                      loading={idx < 10 ? 'eager' : 'lazy'}
-                      decoding="async"
-                      className="block h-full w-full object-cover"
-                    />
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-        </aside>
-      )}
-
-      {/* Mobile Bottom Horizontal Indexing Strip */}
-      {isMobile && (
-        <aside
-          aria-label="Archive photo index strip"
-          className="pointer-events-none fixed right-0 bottom-12 left-0 z-20 overflow-visible"
-        >
-          <div
-            ref={mobileRailRef}
-            className="pointer-events-auto flex flex-row items-end gap-3 will-change-transform"
-            style={{
-              width: `${mobileLayout.totalStripWidth}px`,
-              paddingLeft: `${mobileLayout.padLeft}px`,
-              paddingRight: `${mobileLayout.padRight}px`,
-            }}
-          >
-            {photos.map((item, idx) => {
-              const thumbW = mobileLayout.widths[idx] ?? 50
-              const isActive = idx === activeIndex
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-index={item.index}
-                  aria-label={`View frame ${item.index}: ${item.title}`}
-                  aria-current={isActive ? 'true' : undefined}
-                  onClick={() => scrollToIndex(idx, 'smooth')}
-                  className="block shrink-0 cursor-pointer focus:outline-none"
-                  style={{ width: `${thumbW}px`, height: `${MOBILE_THUMB_H}px` }}
-                >
-                  <span
-                    ref={(el) => {
-                      mobileCardRefs.current[idx] = el
-                    }}
-                    className="block h-full w-full overflow-hidden bg-[#e8e5e0] will-change-transform"
-                  >
-                    <img
-                      src={item.thumbSrc}
-                      alt={item.alt}
-                      width={thumbW}
-                      height={MOBILE_THUMB_H}
-                      loading={idx < 10 ? 'eager' : 'lazy'}
-                      decoding="async"
-                      className="block h-full w-full object-cover"
-                    />
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-        </aside>
-      )}
-
-      {/* Centered Fixed Large Focus Photo Stage */}
-      <main
-        aria-label="Active archive photograph"
-        className="pointer-events-none fixed left-1/2 z-10 -translate-x-1/2"
-        style={
-          isMobile
-            ? {
-                top: '76px',
-                width: 'calc(100vw - 32px)',
-                height: 'calc(100dvh - 216px)',
-              }
-            : {
-                top: '64px',
-                width: 'calc(100vw - 352px)',
-                height: 'calc(100vh - 128px)',
-              }
-        }
+      {/* Fixed Centered "ARCHIVES" Wordmark Behind the Endless Grid */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed top-1/2 left-1/2 z-[1] w-max max-w-[88vw] -translate-x-1/2 -translate-y-1/2 select-none"
+        style={{ perspective: '1000px' }}
       >
-        {photos.map((item, idx) => {
-          const isActive = idx === activeIndex
-          return (
-            <figure
-              key={item.id}
-              data-focus-index={item.index}
-              aria-hidden={!isActive}
-              className={`absolute inset-0 m-0 flex items-center justify-center ${
-                isActive ? 'opacity-100' : 'opacity-0'
-              }`}
-            >
-              <div className="relative inline-flex max-h-full max-w-full items-center justify-center">
-                <img
-                  src={item.src}
-                  alt={item.alt}
-                  width={item.width}
-                  height={item.height}
-                  loading={Math.abs(idx - activeIndex) <= 3 || idx < 6 ? 'eager' : 'lazy'}
-                  decoding="async"
-                  className="block h-auto w-auto select-none object-contain"
-                  style={
-                    isMobile
-                      ? {
-                          maxHeight: 'calc(100dvh - 216px)',
-                          maxWidth: 'calc(100vw - 32px)',
-                        }
-                      : {
-                          maxHeight: 'calc(100vh - 128px)',
-                          maxWidth: 'calc(100vw - 352px)',
-                        }
-                  }
-                />
-
-                {/* Vertical rotated edge caption matching `.fs-media__caption` */}
-                {!isMobile && (
-                  <figcaption
-                    className="pointer-events-none absolute top-0 -right-5 h-full text-center font-sans text-[12px] font-normal tracking-normal text-[#0C0C0C]/70"
-                    style={{
-                      writingMode: 'vertical-rl',
-                      transform: 'rotate(180deg)',
-                    }}
-                  >
-                    {item.title} — {item.location}, {item.year}
-                  </figcaption>
-                )}
-              </div>
-            </figure>
-          )
-        })}
-      </main>
-
-      {/* Bottom Centered Back Button & Bottom-Right Frame Readout */}
-      <div className="pointer-events-none fixed bottom-4 left-1/2 z-30 -translate-x-1/2">
-        <button
-          type="button"
-          onClick={() => {
-            resetCursor()
-            navigate('/#work')
+        <motion.div
+          initial={
+            shouldReduceMotion
+              ? { opacity: 1 }
+              : { opacity: 0, y: '38%', rotateX: -32, filter: 'blur(10px)' }
+          }
+          animate={{ opacity: 1, y: '0%', rotateX: 0, filter: 'blur(0px)' }}
+          transition={{
+            duration: shouldReduceMotion ? 0.01 : 0.78,
+            delay: shouldReduceMotion ? 0 : 0.15,
+            ease: EASE_REVEAL,
           }}
-          onMouseEnter={() => setCursor({ hover: true })}
-          onMouseLeave={resetCursor}
-          className="pointer-events-auto cursor-pointer font-extrabold uppercase tracking-[0.02em] text-[#0C0C0C] transition-opacity duration-200 hover:opacity-55 text-[18px] leading-none sm:text-[clamp(20px,2.2vw,30px)]"
+          className="text-center font-['Barlow_Condensed',sans-serif] text-[clamp(56px,7.8vw,124px)] font-extrabold uppercase leading-none tracking-[0.04em] text-[#0C0C0C] will-change-transform"
+          style={{
+            transformStyle: 'preserve-3d',
+            transformOrigin: 'center center',
+          }}
         >
-          Back
-        </button>
+          {backdropText}
+        </motion.div>
       </div>
 
-      {/* Subtle active index indicator */}
-      <div className="pointer-events-none fixed right-5 bottom-4 z-30 hidden items-baseline gap-3 text-xs font-medium uppercase tracking-[0.14em] text-[#0C0C0C]/65 sm:flex">
-        <span>{activePhoto?.category}</span>
-        <span aria-hidden="true">/</span>
-        <span className="tabular-nums text-[#0C0C0C]">
-          {formattedIndex} — {formattedTotal}
-        </span>
+      {/* Inertial Scrolling Photo Stage Above Wordmark */}
+      <div
+        ref={stageRef}
+        className={
+          isDesktop
+            ? 'fixed top-0 left-0 z-[2] w-full will-change-transform'
+            : 'relative z-[2] w-full'
+        }
+      >
+        <main aria-label="Endless Photography Archives">
+          <section className="relative w-full overflow-x-clip">
+            <div
+              className="relative grid"
+              style={
+                isDesktop
+                  ? {
+                      gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
+                      ['--offset-gap' as string]: '15vh',
+                      ['--row-gap' as string]: '18vh',
+                      columnGap: '6.5vw',
+                      rowGap: 'var(--row-gap)',
+                      width: '108%',
+                      left: '-4%',
+                      marginTop: 'calc(var(--offset-gap) * -1)',
+                      paddingBottom: '24vh',
+                    }
+                  : {
+                      gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                      ['--offset-gap' as string]: '8vh',
+                      ['--row-gap' as string]: '10vh',
+                      columnGap: '18px',
+                      rowGap: 'var(--row-gap)',
+                      width: '100%',
+                      left: '0',
+                      marginTop: 'calc(var(--offset-gap) * -1)',
+                      paddingLeft: '14px',
+                      paddingRight: '14px',
+                      paddingBottom: '18vh',
+                    }
+              }
+            >
+              {cells.map((cell, globalIdx) => {
+                const colIdx = globalIdx % columnCount
+                const isStaggeredColumn = isDesktop
+                  ? colIdx === 1 || colIdx === 3
+                  : colIdx === 1
+
+                const photo = cell.photo
+                const focusHref = `/archives/focus?rel=${photo.index}`
+
+                return (
+                  <div
+                    key={cell.key}
+                    className="relative flex items-center justify-center"
+                    style={{
+                      height: isDesktop ? '25vh' : '22vh',
+                      transform: isStaggeredColumn
+                        ? 'translateY(calc(50% + var(--row-gap) / 2))'
+                        : undefined,
+                    }}
+                  >
+                    <motion.a
+                      href={focusHref}
+                      aria-label={`${photo.title} — ${photo.category} (${photo.location})`}
+                      initial={
+                        shouldReduceMotion || cell.cycle > 0
+                          ? { opacity: 1, scale: 1 }
+                          : { opacity: 0, scale: 0.94 }
+                      }
+                      animate={{ opacity: 1, scale: 1 }}
+                      transition={{
+                        duration: shouldReduceMotion || cell.cycle > 0 ? 0.01 : 0.6,
+                        delay:
+                          shouldReduceMotion || cell.cycle > 0
+                            ? 0
+                            : (colIdx * 0.04 + Math.floor(cell.slotInCycle / columnCount) * 0.05),
+                        ease: EASE_REVEAL,
+                      }}
+                      onClick={(event) => {
+                        event.preventDefault()
+                        resetCursor()
+                        navigate(focusHref)
+                      }}
+                      onMouseEnter={() => setCursor({ hover: true })}
+                      onMouseLeave={resetCursor}
+                      className="group flex h-[96%] w-[92%] cursor-pointer items-center justify-center focus:outline-none"
+                    >
+                      <img
+                        src={photo.gridSrc}
+                        alt={photo.alt}
+                        width={photo.width}
+                        height={photo.height}
+                        loading={cell.cycle === 0 ? 'eager' : 'lazy'}
+                        decoding="async"
+                        className="block h-auto max-h-full w-auto max-w-full object-contain select-none transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
+                      />
+                    </motion.a>
+                  </div>
+                )
+              })}
+            </div>
+          </section>
+        </main>
+      </div>
+
+      {/* Subtle Bottom Cue */}
+      <div className="pointer-events-none fixed right-5 bottom-4 z-30 hidden text-[10px] font-medium uppercase tracking-[0.18em] text-[#0C0C0C]/55 sm:block">
+        Endless Archive — Scroll · Click Frame
       </div>
     </div>
   )

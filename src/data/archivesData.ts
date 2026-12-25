@@ -8,12 +8,13 @@ export interface ArchivePhoto {
   width: number
   height: number
   thumbSrc: string
+  gridSrc: string
   src: string
   alt: string
 }
 
 const RAW_ARCHIVES: Array<
-  Omit<ArchivePhoto, 'index' | 'thumbSrc' | 'src'> & { baseUrl: string }
+  Omit<ArchivePhoto, 'index' | 'thumbSrc' | 'gridSrc' | 'src'> & { baseUrl: string }
 > = [
   {
     id: 'arch-01',
@@ -240,6 +241,8 @@ const RAW_ARCHIVES: Array<
 export const ARCHIVE_PHOTOS: ArchivePhoto[] = RAW_ARCHIVES.map((item, idx) => {
   const thumbW = 280
   const thumbH = Math.round((thumbW * item.height) / item.width)
+  const gridW = 640
+  const gridH = Math.round((gridW * item.height) / item.width)
   const fullW = item.width >= item.height ? 1500 : 1200
   const fullH = Math.round((fullW * item.height) / item.width)
 
@@ -253,6 +256,7 @@ export const ARCHIVE_PHOTOS: ArchivePhoto[] = RAW_ARCHIVES.map((item, idx) => {
     width: item.width,
     height: item.height,
     thumbSrc: `${item.baseUrl}?auto=format&fit=crop&w=${thumbW}&h=${thumbH}&q=80`,
+    gridSrc: `${item.baseUrl}?auto=format&fit=crop&w=${gridW}&h=${gridH}&q=82`,
     src: `${item.baseUrl}?auto=format&fit=crop&w=${fullW}&h=${fullH}&q=88`,
     alt: item.alt,
   }

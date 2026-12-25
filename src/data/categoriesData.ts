@@ -25,15 +25,10 @@ export const PORTFOLIO_CATEGORIES: PortfolioCategory[] = [
   {
     id: 'art',
     title: 'Art',
-    href: '/archives?rel=1',
+    href: '/projects',
     count: 9,
     description:
       'Jayathra® crafts fine-art studies shaped by monsoon light, quiet architecture, and tactile analog pigment.',
-    sublinks: [
-      { label: 'Gallery Light II', hint: 'Open frame', href: '/archives?rel=1' },
-      { label: 'Flora Pigment Study', hint: 'Open frame', href: '/archives?rel=2' },
-      { label: 'Monsoon Coast', hint: 'Open frame', href: '/archives?rel=3' },
-    ],
     photos: [
       {
         id: 'art-1',
@@ -58,7 +53,7 @@ export const PORTFOLIO_CATEGORIES: PortfolioCategory[] = [
   {
     id: 'travel',
     title: 'Travel',
-    href: '/archives?rel=5',
+    href: '/projects?category=travel',
     count: 28,
     photos: [
       {
@@ -84,7 +79,7 @@ export const PORTFOLIO_CATEGORIES: PortfolioCategory[] = [
   {
     id: 'fashion',
     title: 'Fashion',
-    href: '/archives?rel=9',
+    href: '/projects?category=fashion',
     count: 20,
     photos: [
       {
@@ -110,7 +105,7 @@ export const PORTFOLIO_CATEGORIES: PortfolioCategory[] = [
   {
     id: 'portrait',
     title: 'Portrait',
-    href: '/archives?rel=13',
+    href: '/projects?category=portrait',
     count: 19,
     photos: [
       {
@@ -136,7 +131,7 @@ export const PORTFOLIO_CATEGORIES: PortfolioCategory[] = [
   {
     id: 'still-life',
     title: 'Still-Life',
-    href: '/archives?rel=17',
+    href: '/projects?category=still-life',
     count: 20,
     photos: [
       {
